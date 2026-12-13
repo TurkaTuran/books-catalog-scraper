@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
 from urllib.parse import urljoin
 
 import requests
@@ -271,6 +272,9 @@ def export_to_excel(books: Iterable[BookRecord], output_path: Path) -> Path:
                 max_len = formatted_len
         ws.column_dimensions[column_letter].width = min(max(max_len + 4, 12), 75)
 
+    if output_path.parent != Path("."):
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
     try:
         wb.save(output_path)
     except OSError as exc:
@@ -282,17 +286,49 @@ def export_to_excel(books: Iterable[BookRecord], output_path: Path) -> Path:
     return output_path
 
 
-def main() -> int:
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse command-line options for the catalog scraper."""
+    parser = argparse.ArgumentParser(
+        description="Scrape books.toscrape.com listings and export a styled Excel workbook."
+    )
+    parser.add_argument(
+        "--pages",
+        type=int,
+        default=DEFAULT_PAGES,
+        help=f"Number of catalog pages to scrape (default: {DEFAULT_PAGES}).",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=DEFAULT_OUTPUT,
+        help=f"Destination Excel file path (default: {DEFAULT_OUTPUT}).",
+    )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=POLITE_DELAY_SECONDS,
+        help=f"Polite delay in seconds between requests (default: {POLITE_DELAY_SECONDS}).",
+    )
+    args = parser.parse_args(argv)
+    if args.pages < 1:
+        parser.error("--pages must be >= 1")
+    if args.delay < 0:
+        parser.error("--delay must be >= 0")
+    return args
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     """Run the scraping pipeline and export the styled Excel catalog."""
-    logger.info("Starting catalog scrape (first %d pages)...", DEFAULT_PAGES)
-    books = scrape_books(pages=DEFAULT_PAGES, delay_seconds=POLITE_DELAY_SECONDS)
+    args = parse_args(argv)
+    logger.info("Starting catalog scrape (first %d pages)...", args.pages)
+    books = scrape_books(pages=args.pages, delay_seconds=args.delay)
 
     if not books:
-        logger.error("No books were scraped. Exiting without creating %s.", DEFAULT_OUTPUT)
+        logger.error("No books were scraped. Exiting without creating %s.", args.output)
         return 1
 
     try:
-        saved_path = export_to_excel(books, DEFAULT_OUTPUT)
+        saved_path = export_to_excel(books, args.output)
     except (ValueError, OSError) as exc:
         logger.error("Export failed: %s", exc)
         return 1
